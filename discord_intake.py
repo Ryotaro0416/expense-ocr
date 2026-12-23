@@ -6,6 +6,7 @@ RECEIPT_CHANNEL_ID を巡回 → 画像添付の新着メッセージ → Gemini
 処理済みは経費シートの _discord_seen タブにメッセージIDを記録し、二度読みしない。
 """
 import os
+import re
 import sys
 import json
 import time
@@ -187,6 +188,14 @@ def reply(webhook, text):
         print(f'reply failed: {e}')
 
 
+def safe_err(e):
+    """エラー文からAPIキー入りのURLを落とす(Discord返信やログに鍵を出さない)。"""
+    s = str(e)
+    if '402' in s:
+        return 'Gemini APIの支払いエラー(402)'
+    return re.sub(r'https?://\S+', '(url)', s)
+
+
 def is_image(att):
     if (att.get('content_type') or '').lower().startswith('image/'):
         return True
@@ -229,7 +238,11 @@ def main():
         imgs = [a for a in m.get('attachments', []) if is_image(a)]
         if not imgs:
             continue
+        errors = []
         for a in imgs:
+            akey = f"a:{a['id']}"
+            if akey in seen:   # 前回の巡回で読み取り済みの画像(同じ投稿の別画像が失敗して再巡回している)
+                continue
             try:
                 blob = requests.get(a['url'], timeout=60).content
                 data = gemini_ocr(blob, a.get('content_type') or 'image/jpeg', api_key)
@@ -268,9 +281,19 @@ def main():
                 amt_s = f"¥{int(amt):,}" if isinstance(amt, (int, float)) else '¥?'
                 reply(webhook, f"✅ 読み取り: {data.get('date') or '?'} {data.get('store') or '?'} {amt_s}（{cat}）")
                 processed += 1
+                append(svc, sid, f"'{SEEN_TAB}'!A:B", [[akey, datetime.datetime.now(JST).isoformat()]])
+                seen.add(akey)
             except Exception as e:
-                reply(webhook, f"⚠️ 読み取り失敗: {a.get('filename', 'image')} — {str(e)[:120]}")
-                print(f'fail {mid}: {e}')
+                errors.append(safe_err(e))
+                print(f'fail {mid}: {safe_err(e)}')
+        if errors:
+            # 失敗した投稿は処理済みにしない → 次の巡回で読み直す。失敗の返信は投稿ごとに1回だけ。
+            fkey = f'fail:{mid}'
+            if fkey not in seen:
+                reply(webhook, f"⚠️ 読み取り失敗 {len(errors)}枚 — {errors[0][:100]}（直り次第、自動で読み直します）")
+                append(svc, sid, f"'{SEEN_TAB}'!A:B", [[fkey, datetime.datetime.now(JST).isoformat()]])
+                seen.add(fkey)
+            continue
         append(svc, sid, f"'{SEEN_TAB}'!A:B", [[mid, datetime.datetime.now(JST).isoformat()]])
         seen.add(mid)
     print(f'processed {processed} image(s) / scanned {len(msgs)} messages')
