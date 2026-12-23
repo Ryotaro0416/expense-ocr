@@ -1,0 +1,33 @@
+name: backfill discord archive
+
+# 過去のDiscord投稿分の領収書をDriveへ保管し、シートのリンクを張り替える(手動・1回きり)
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: '実際に書き込む(オフなら件数確認だけ)'
+        type: boolean
+        default: false
+
+concurrency:
+  group: discord-intake
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python backfill_discord_archive.py
+        env:
+          DRY_RUN: ${{ inputs.apply && '0' || '1' }}
+          GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          RECEIPT_CHANNEL_ID: ${{ secrets.RECEIPT_CHANNEL_ID }}
+          RECEIPT_ARCHIVE_FOLDER_ID: ${{ secrets.RECEIPT_ARCHIVE_FOLDER_ID }}
