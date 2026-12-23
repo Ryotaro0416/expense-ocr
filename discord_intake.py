@@ -249,8 +249,9 @@ def claude_ocr(blob, mime, api_key, posted=''):
 
 def ocr(blob, mime, posted=''):
     """ANTHROPIC_API_KEY があれば Claude、無ければ Gemini で読む。"""
-    if os.environ.get('ANTHROPIC_API_KEY'):
-        return claude_ocr(blob, mime, os.environ['ANTHROPIC_API_KEY'], posted)
+    key = os.environ.get('ANTHROPIC_API_KEY', '').strip().strip('"\'')
+    if key:
+        return claude_ocr(blob, mime, key, posted)
     return gemini_ocr(blob, mime, os.environ['GEMINI_API_KEY'])
 
 
