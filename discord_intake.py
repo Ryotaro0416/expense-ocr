@@ -196,11 +196,11 @@ def main():
     tab = main_tab(svc, sid)
     seen = load_seen(svc, sid)
 
-    # 領収書画像を Drive の月別フォルダ(YYYY/MM)に保管する。
-    # 既定は登録済みの領収書フォルダ(clients の receipts.folder_id)。RECEIPT_ARCHIVE_FOLDER_ID で上書き可。
+    # 領収書画像を Drive の月別フォルダ(YYYY/MM)に保管する(RECEIPT_ARCHIVE_FOLDER_ID 設定時のみ)。
+    # ⚠️ サービスアカウントはマイドライブ配下に保存できない(容量枠なし・403 storageQuotaExceeded)。
+    #    保管先は必ず「共有ドライブ内のフォルダ」にし、SAをメンバーに入れること。
     # 保管したファイルIDは _processed に記録し、毎日のDrive OCR(main.py)が同じ画像を二重に読まないようにする。
-    archive_parent = (os.environ.get('RECEIPT_ARCHIVE_FOLDER_ID', '')
-                      or client['receipts'].get('folder_id', ''))
+    archive_parent = os.environ.get('RECEIPT_ARCHIVE_FOLDER_ID', '')
     drive = drive_service() if archive_parent else None
 
     if '--archive-selftest' in sys.argv:
