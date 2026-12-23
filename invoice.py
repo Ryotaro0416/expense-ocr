@@ -7,6 +7,7 @@ import requests
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from clients_loader import load_clients, report_run, notify_discord
+from claude_client import claude_key, claude_extract
 from categories import prompt_block as category_prompt, normalize as normalize_category, CATEGORY_NAMES
 
 PROCESSED_TAB = '_processed'
@@ -30,7 +31,7 @@ def main():
     )
     drive = build('drive', 'v3', credentials=creds)
     sheets = build('sheets', 'v4', credentials=creds)
-    api_key = os.environ['GEMINI_API_KEY']
+    api_key = os.environ.get('GEMINI_API_KEY', '')   # Claude で読むときは使わない
 
     clients = load_clients()
 
@@ -139,6 +140,15 @@ def extract(drive, f, api_key):
         '読み取れない項目はnull。金額は数値のみ。\n\n'
         + category_prompt()
     )
+    if claude_key():   # ANTHROPIC_API_KEY があれば Claude で読む(無ければ従来の Gemini)
+        return claude_extract(blob, f['mimeType'], prompt, {
+            'issue_date': {'type': 'string'}, 'due_date': {'type': 'string'},
+            'issuer': {'type': 'string'}, 'recipient': {'type': 'string'},
+            'subtotal': {'type': 'integer'}, 'tax': {'type': 'integer'}, 'total': {'type': 'integer'},
+            'invoice_number': {'type': 'string'},
+            'items': {'type': 'array', 'items': {'type': 'string'}},
+            'category': {'type': 'string', 'enum': CATEGORY_NAMES},
+        }, 'record_invoice')
     payload = {
         'contents': [{
             'parts': [

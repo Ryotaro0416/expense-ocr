@@ -18,6 +18,7 @@ from google.oauth2 import service_account
 from googleapiclient.discovery import build
 
 from clients_loader import load_clients
+from claude_client import claude_key, claude_extract
 from categories import prompt_block as category_prompt, normalize as normalize_category, CATEGORY_NAMES
 
 GEMINI_MODEL = 'gemini-2.5-flash'
@@ -180,78 +181,30 @@ def gemini_ocr(blob, mime, api_key):
     return json.loads(r.json()['candidates'][0]['content']['parts'][0]['text'])
 
 
-CLAUDE_MODEL = os.environ.get('CLAUDE_OCR_MODEL', 'claude-haiku-5-5')
-CLAUDE_MIMES = ('image/jpeg', 'image/png', 'image/webp', 'image/gif')
+RECEIPT_PROPS = {
+    'date': {'type': 'string', 'description': 'YYYY-MM-DD'},
+    'amount': {'type': 'integer', 'description': '税込合計金額(円)'},
+    'store': {'type': 'string'},
+    'category': {'type': 'string', 'enum': CATEGORY_NAMES},
+}
 
 
-def prep_image(blob, mime):
-    """Claudeに渡せる形にそろえる(対応形式・約3.5MB以下)。大きい/HEICなどは長辺2000pxのJPEGに変換。"""
-    if mime in CLAUDE_MIMES and len(blob) <= 3_500_000:
-        return blob, mime
-    import io
-    from PIL import Image, ImageOps
-    try:
-        import pillow_heif
-        pillow_heif.register_heif_opener()
-    except Exception:  # noqa: BLE001 - HEIC以外は無くても動く
-        pass
-    im = ImageOps.exif_transpose(Image.open(io.BytesIO(blob))).convert('RGB')
-    im.thumbnail((2000, 2000))
-    buf = io.BytesIO()
-    im.save(buf, 'JPEG', quality=85)
-    return buf.getvalue(), 'image/jpeg'
-
-
-def claude_ocr(blob, mime, api_key, posted=''):
-    blob, mime = prep_image(blob, mime)
+def claude_ocr(blob, mime, posted=''):
     hint = (f'この画像は {posted} に投稿された。年が書かれていない・読み取りにくい場合は投稿日に近い年にする'
             '(和暦は西暦に直す。令和8年=2026年)。\n') if posted else ''
-    payload = {
-        'model': CLAUDE_MODEL,
-        'max_tokens': 500,
-        'tools': [{
-            'name': 'record_receipt',
-            'description': '領収書から読み取った内容を記録する',
-            'input_schema': {'type': 'object', 'properties': {
-                'date': {'type': ['string', 'null'], 'description': 'YYYY-MM-DD'},
-                'amount': {'type': ['integer', 'null'], 'description': '税込合計金額(円)'},
-                'store': {'type': ['string', 'null']},
-                'category': {'type': 'string', 'enum': CATEGORY_NAMES}},
-                'required': ['date', 'amount', 'store', 'category']},
-        }],
-        'tool_choice': {'type': 'tool', 'name': 'record_receipt'},
-        'messages': [{'role': 'user', 'content': [
-            {'type': 'image', 'source': {'type': 'base64', 'media_type': mime,
-                                         'data': base64.b64encode(blob).decode()}},
-            {'type': 'text', 'text': (
-                'この領収書/レシートから以下を読み取って record_receipt で記録して。\n'
-                '- date: 日付(YYYY-MM-DD)。「決済日」「ご利用日」「お支払い日」など決済が成立した日を最優先。\n'
-                '- amount: 税込合計金額(整数)\n'
-                '- store: 店名・事業者名\n'
-                '- category: 勘定科目 (下記から選ぶ)\n'
-                '読み取れない項目はnull。\n' + hint + '\n' + category_prompt())},
-        ]}],
-    }
-    r = None
-    for attempt in range(4):
-        r = requests.post('https://api.anthropic.com/v1/messages', json=payload, timeout=90, headers={
-            'x-api-key': api_key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json'})
-        if r.status_code < 500 and r.status_code != 429:
-            break
-        time.sleep(2 ** attempt)
-    if r.status_code != 200:
-        raise RuntimeError(f'Claude API {r.status_code}: {r.text[:200]}')
-    for block in r.json().get('content', []):
-        if block.get('type') == 'tool_use':
-            return block['input']
-    raise RuntimeError('Claude API: 読み取り結果が返らなかった')
+    prompt = ('この領収書/レシートから以下を読み取って。\n'
+              '- date: 日付(YYYY-MM-DD)。「決済日」「ご利用日」「お支払い日」など決済が成立した日を最優先。\n'
+              '- amount: 税込合計金額(整数)\n'
+              '- store: 店名・事業者名\n'
+              '- category: 勘定科目 (下記から選ぶ)\n'
+              '読み取れない項目はnull。\n' + hint + '\n' + category_prompt())
+    return claude_extract(blob, mime, prompt, RECEIPT_PROPS, 'record_receipt')
 
 
 def ocr(blob, mime, posted=''):
     """ANTHROPIC_API_KEY があれば Claude、無ければ Gemini で読む。"""
-    key = os.environ.get('ANTHROPIC_API_KEY', '').strip().strip('"\'')
-    if key:
-        return claude_ocr(blob, mime, key, posted)
+    if claude_key():
+        return claude_ocr(blob, mime, posted)
     return gemini_ocr(blob, mime, os.environ['GEMINI_API_KEY'])
 
 

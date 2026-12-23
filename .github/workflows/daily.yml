@@ -19,6 +19,7 @@ jobs:
         env:
           GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}   # あれば Claude で読む(無ければ Gemini)
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           BACKEND_URL: ${{ secrets.BACKEND_URL }}
           BACKEND_TOKEN: ${{ secrets.BACKEND_TOKEN }}
@@ -26,6 +27,7 @@ jobs:
         env:
           GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}   # あれば Claude で読む(無ければ Gemini)
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           BACKEND_URL: ${{ secrets.BACKEND_URL }}
           BACKEND_TOKEN: ${{ secrets.BACKEND_TOKEN }}

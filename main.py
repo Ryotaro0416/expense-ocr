@@ -7,6 +7,7 @@ import requests
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from clients_loader import load_clients, report_run, notify_discord
+from claude_client import claude_key, claude_extract
 from categories import prompt_block as category_prompt, normalize as normalize_category, CATEGORY_NAMES
 
 PROCESSED_TAB = '_processed'
@@ -24,7 +25,7 @@ def main():
     )
     drive = build('drive', 'v3', credentials=creds)
     sheets = build('sheets', 'v4', credentials=creds)
-    api_key = os.environ['GEMINI_API_KEY']
+    api_key = os.environ.get('GEMINI_API_KEY', '')   # Claude で読むときは使わない
 
     clients = load_clients()
 
@@ -110,6 +111,22 @@ def list_images(drive, root_id):
 
 def extract(drive, f, api_key):
     blob = drive.files().get_media(fileId=f['id'], supportsAllDrives=True).execute(num_retries=3)
+    if claude_key():   # ANTHROPIC_API_KEY があれば Claude で読む(無ければ従来の Gemini)
+        today = datetime.datetime.now(JST).strftime('%Y-%m-%d')
+        return claude_extract(blob, f['mimeType'], (
+            'この領収書/レシートから以下を読み取って。\n'
+            '- date: 日付(YYYY-MM-DD)。「決済日」「Settlement date」「ご利用日」「お支払い日」など決済が成立した日を最優先。なければ発行日や発生日。注文番号や注文日付と混同しないこと。\n'
+            '- amount: 税込合計金額(整数)\n'
+            '- store: 店名・事業者名\n'
+            '- category: 勘定科目 (下記から選ぶ)\n'
+            '読み取れない項目はnull。\n'
+            f'今日は {today}。年が書かれていない・読み取りにくい場合は今日に近い年にする(和暦は西暦に直す。令和8年=2026年)。\n\n'
+            + category_prompt()
+        ), {
+            'date': {'type': 'string'}, 'amount': {'type': 'integer'},
+            'store': {'type': 'string'},
+            'category': {'type': 'string', 'enum': CATEGORY_NAMES},
+        }, 'record_receipt')
     payload = {
         'contents': [{
             'parts': [
