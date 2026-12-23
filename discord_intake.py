@@ -6,6 +6,7 @@ RECEIPT_CHANNEL_ID を巡回 → 画像添付の新着メッセージ → Gemini
 処理済みは経費シートの _discord_seen タブにメッセージIDを記録し、二度読みしない。
 """
 import os
+import sys
 import json
 import time
 import base64
@@ -45,7 +46,7 @@ _folder_cache = {}
 
 
 def ensure_month_folder(drive, parent_id, ym):
-    """保管親フォルダ配下に 'YYYY-MM' フォルダを見つける/無ければ作る。folder_id を返す。"""
+    """保管親フォルダ配下に 'YYYY/MM' フォルダ(既存の領収書フォルダと同じ名前)を見つける/無ければ作る。"""
     if ym in _folder_cache:
         return _folder_cache[ym]
     q = (f"'{parent_id}' in parents and name = '{ym}' and "
@@ -71,6 +72,28 @@ def archive_image(drive, parent_id, ym, name, blob, mime):
     created = drive.files().create(body={'name': name, 'parents': [fid]}, media_body=media,
                                    fields='id', supportsAllDrives=True).execute(num_retries=3)
     return created['id']
+
+
+def posted_month(msg):
+    """Discordメッセージの投稿日時(JST)から 'YYYY/MM' を返す。"""
+    try:
+        ts = datetime.datetime.fromisoformat(msg['timestamp'].replace('Z', '+00:00'))
+        return ts.astimezone(JST).strftime('%Y/%m')
+    except Exception:
+        return datetime.datetime.now(JST).strftime('%Y/%m')
+
+
+def archive_selftest(drive, parent_id):
+    """Driveへ保存できるかの確認。小さなテキストを置いてすぐ消す(画像ではないのでOCR対象外)。"""
+    if not drive:
+        print('selftest: 保管先フォルダが未設定'); sys.exit(1)
+    ym = datetime.datetime.now(JST).strftime('%Y/%m')
+    try:
+        fid = archive_image(drive, parent_id, ym, '_selftest.txt', b'selftest', 'text/plain')
+        drive.files().delete(fileId=fid, supportsAllDrives=True).execute(num_retries=3)
+        print(f'selftest: OK ({ym} に保存→削除できた)')
+    except Exception as e:
+        print(f'selftest: NG {e}'); sys.exit(1)
 
 
 def _titles(svc, sid):
@@ -173,9 +196,16 @@ def main():
     tab = main_tab(svc, sid)
     seen = load_seen(svc, sid)
 
-    # 領収書画像を月別フォルダに保管(任意)。既存OCRスキャンと干渉しない別フォルダを指定すること。
-    archive_parent = os.environ.get('RECEIPT_ARCHIVE_FOLDER_ID', '')
+    # 領収書画像を Drive の月別フォルダ(YYYY/MM)に保管する。
+    # 既定は登録済みの領収書フォルダ(clients の receipts.folder_id)。RECEIPT_ARCHIVE_FOLDER_ID で上書き可。
+    # 保管したファイルIDは _processed に記録し、毎日のDrive OCR(main.py)が同じ画像を二重に読まないようにする。
+    archive_parent = (os.environ.get('RECEIPT_ARCHIVE_FOLDER_ID', '')
+                      or client['receipts'].get('folder_id', ''))
     drive = drive_service() if archive_parent else None
+
+    if '--archive-selftest' in sys.argv:
+        archive_selftest(drive, archive_parent)
+        return
 
     msgs = list(reversed(fetch_messages(channel_id, token)))  # 古い順
     processed = 0
@@ -197,11 +227,19 @@ def main():
                 if drive:
                     try:
                         d0 = data.get('date') or ''
-                        ym = d0[:7] if len(d0) >= 7 else datetime.datetime.now(JST).strftime('%Y-%m')
+                        # 月フォルダは投稿月で決める(手書き領収書で年を読み違えても変なフォルダを作らない)
+                        ym = posted_month(m)
                         store = (data.get('store') or 'store').replace('/', '_')[:20]
                         ext = os.path.splitext(a.get('filename', ''))[1] or '.jpg'
                         fid = archive_image(drive, archive_parent, ym,
                                             f"{d0 or 'nodate'}_{store}_{mid}{ext}", blob, a.get('content_type'))
+                        # main.py の重複判定(_processed)に先に登録 → Drive側OCRで二重計上しない
+                        try:
+                            append(svc, sid, f"'{PROCESSED_TAB}'!A:B", [[fid, now]])
+                        except Exception:
+                            # 登録できないまま残すと二重計上になるので、保管を取り消す
+                            drive.files().delete(fileId=fid, supportsAllDrives=True).execute(num_retries=3)
+                            raise
                         link = f'https://drive.google.com/file/d/{fid}/view'
                     except Exception as e:  # noqa: BLE001 - 保管失敗でOCR/シートは止めない
                         print(f'archive failed {mid}: {e}')

@@ -4,7 +4,12 @@ name: discord receipt intake
 on:
   schedule:
     - cron: '*/10 * * * *'   # 10分ごとに巡回(パブリックリポ=Actions無料のため常時)。投稿から約10-20分で✅返信
-  workflow_dispatch: {}      # 手動実行(テスト用)
+  workflow_dispatch:         # 手動実行(テスト用)
+    inputs:
+      selftest:
+        description: 'Drive保存の確認だけ行う(巡回しない)'
+        type: boolean
+        default: false
 
 # 巡回が重なっても二重処理しない(前の巡回が終わるまで次を待たせる)
 concurrency:
@@ -22,11 +27,11 @@ jobs:
           python-version: '3.12'
           cache: pip
       - run: pip install -r requirements.txt
-      - run: python discord_intake.py
+      - run: python discord_intake.py ${{ inputs.selftest && '--archive-selftest' || '' }}
         env:
           GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           RECEIPT_CHANNEL_ID: ${{ secrets.RECEIPT_CHANNEL_ID }}
           RECEIPT_REPLY_WEBHOOK: ${{ secrets.RECEIPT_REPLY_WEBHOOK }}
-          RECEIPT_ARCHIVE_FOLDER_ID: ${{ secrets.RECEIPT_ARCHIVE_FOLDER_ID }}   # 月別保管の親フォルダ(任意・別フォルダ)
+          RECEIPT_ARCHIVE_FOLDER_ID: ${{ secrets.RECEIPT_ARCHIVE_FOLDER_ID }}   # 保管先の上書き(任意。空なら登録済みの領収書フォルダ)
