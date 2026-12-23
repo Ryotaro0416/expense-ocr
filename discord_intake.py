@@ -94,9 +94,12 @@ def archive_selftest(drive, parent_id):
         res = drive.files().list(q=f"'{folder}' in parents and name = '_selftest.txt' and trashed = false",
                                  fields='files(id)', supportsAllDrives=True,
                                  includeItemsFromAllDrives=True).execute(num_retries=3)
+        print(f"selftest: 保存OK ({ym})")
         for x in res.get('files', []):
-            trash_file(drive, x['id'])
-        print(f"selftest: OK ({ym} に保存→ゴミ箱へ移動できた・{len(res.get('files', []))}件)")
+            try:
+                trash_file(drive, x['id'])
+            except Exception as e:  # noqa: BLE001 - 投稿者権限だと消せない。保存できていれば目的は達成
+                print(f"selftest: 後片付け不可(手で消す) {x['id']}: {str(e)[:80]}")
     except Exception as e:
         print(f'selftest: NG {e}'); sys.exit(1)
 
@@ -248,7 +251,10 @@ def main():
                             append(svc, sid, f"'{PROCESSED_TAB}'!A:B", [[fid, now]])
                         except Exception:
                             # 登録できないまま残すと二重計上になるので、保管を取り消す
-                            trash_file(drive, fid)
+                            try:
+                                trash_file(drive, fid)
+                            except Exception as e2:  # noqa: BLE001
+                                print(f'archive rollback failed {fid}: {e2}')
                             raise
                         link = f'https://drive.google.com/file/d/{fid}/view'
                     except Exception as e:  # noqa: BLE001 - 保管失敗でOCR/シートは止めない
