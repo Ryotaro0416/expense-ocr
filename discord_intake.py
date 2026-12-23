@@ -89,11 +89,21 @@ def archive_selftest(drive, parent_id):
         print('selftest: 保管先フォルダが未設定'); sys.exit(1)
     ym = datetime.datetime.now(JST).strftime('%Y/%m')
     try:
-        fid = archive_image(drive, parent_id, ym, '_selftest.txt', b'selftest', 'text/plain')
-        drive.files().delete(fileId=fid, supportsAllDrives=True).execute(num_retries=3)
-        print(f'selftest: OK ({ym} に保存→削除できた)')
+        archive_image(drive, parent_id, ym, '_selftest.txt', b'selftest', 'text/plain')
+        folder = ensure_month_folder(drive, parent_id, ym)
+        res = drive.files().list(q=f"'{folder}' in parents and name = '_selftest.txt' and trashed = false",
+                                 fields='files(id)', supportsAllDrives=True,
+                                 includeItemsFromAllDrives=True).execute(num_retries=3)
+        for x in res.get('files', []):
+            trash_file(drive, x['id'])
+        print(f"selftest: OK ({ym} に保存→ゴミ箱へ移動できた・{len(res.get('files', []))}件)")
     except Exception as e:
         print(f'selftest: NG {e}'); sys.exit(1)
+
+
+def trash_file(drive, fid):
+    """ゴミ箱へ移す(共有ドライブのコンテンツ管理者は完全削除できないため delete は使わない)。"""
+    drive.files().update(fileId=fid, body={'trashed': True}, supportsAllDrives=True).execute(num_retries=3)
 
 
 def _titles(svc, sid):
@@ -238,7 +248,7 @@ def main():
                             append(svc, sid, f"'{PROCESSED_TAB}'!A:B", [[fid, now]])
                         except Exception:
                             # 登録できないまま残すと二重計上になるので、保管を取り消す
-                            drive.files().delete(fileId=fid, supportsAllDrives=True).execute(num_retries=3)
+                            trash_file(drive, fid)
                             raise
                         link = f'https://drive.google.com/file/d/{fid}/view'
                     except Exception as e:  # noqa: BLE001 - 保管失敗でOCR/シートは止めない
